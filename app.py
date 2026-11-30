@@ -16,6 +16,7 @@ WhisperX Transcription API · v1.11.0
 
 # ───────── CUDA / TF32 OFF ─────────
 import contextlib
+import dataclasses
 import json
 import math
 import os, time, logging, threading, tempfile, gc, torch, asyncio
@@ -48,6 +49,8 @@ COMPUTE_TYPE = "float16"
 BATCH_SIZE   = int(os.getenv("BATCH_SIZE", "8"))
 EXECUTOR     = ThreadPoolExecutor(max_workers=int(os.getenv("MAX_THREADS", "4")))
 FW_THREADS   = int(os.getenv("FASTER_WHISPER_THREADS", "0"))  # 0 ⇒ not forwarded
+
+MAX_PROMPT_CHARS = 600  # prompts share the decoder's limited token window
 
 _MB = 1024 * 1024
 def free_mb() -> int:
@@ -325,6 +328,26 @@ def get_whisper_pool(model_id: str, asr_options: "ASROptions") -> WhisperPool:
             pool = WhisperPool(cache_key, TRANSCRIBE_CONCURRENCY)
             WHISPER_POOLS[cache_key] = pool
         return pool
+
+@contextlib.contextmanager
+def prompt_options(whisper, prompt: str | None = None, hotwords: str | None = None):
+    """Apply a per-request prompt/hotwords to an acquired instance, then restore.
+
+    Avoids loading another model copy for each distinct prompt. Only safe while
+    the caller holds the instance exclusively (see WhisperPool.acquire).
+    """
+    changes = {key: value.strip() for key, value in
+               (("initial_prompt", prompt), ("hotwords", hotwords))
+               if value and value.strip()}
+    if not changes:
+        yield
+        return
+    original = whisper.options
+    whisper.options = dataclasses.replace(original, **changes)
+    try:
+        yield
+    finally:
+        whisper.options = original
 
 # ───────── Logging helpers ─────────
 def _log(tag: str, fname: str, msg: str = "", *a):
@@ -629,7 +652,8 @@ def _sweep():
 threading.Thread(target=_sweep, daemon=True).start()
 
 # ───────── Pipeline ─────────
-async def process(path, model, lang, do_align, do_diar, trans_kw, diar_kw, diar_model_name: str | None):
+async def process(path, model, lang, do_align, do_diar, trans_kw, diar_kw, diar_model_name: str | None,
+                  prompt: str | None = None, hotwords: str | None = None):
     fname = Path(path).name
     try:
         wav = await run_sync(whisperx.load_audio, path)
@@ -658,7 +682,8 @@ async def process(path, model, lang, do_align, do_diar, trans_kw, diar_kw, diar_
                 _log("transcribe_opts", fname, "lang=%s", lang)
             else:
                 _log("transcribe_opts", fname, "lang=auto")
-            raw = await run_sync(whisper.transcribe, wav, **transcribe_kw)
+            with prompt_options(whisper, prompt, hotwords):
+                raw = await run_sync(whisper.transcribe, wav, **transcribe_kw)
 
         res = standardize(raw)
         del raw  # release raw result dict; segments are in res
@@ -766,6 +791,12 @@ def common_form_params(
     vad_threshold: float | None = Form(None, description="VAD probability threshold (default: 0.5 when vad_filter=True)."),
     min_speakers: int | None = Form(None, description="Lower bound for diarisation clustering."),
     max_speakers: int | None = Form(None, description="Upper bound for diarisation clustering."),
+    prompt: str | None = Form(
+        None, max_length=MAX_PROMPT_CHARS,
+        description="Text used to guide style and spelling (Whisper initial_prompt)."),
+    hotwords: str | None = Form(
+        None, max_length=MAX_PROMPT_CHARS,
+        description="Names or terms to favour."),
     diarization_model: str | None = Form(
         None,
         description="Override diarization model (e.g. 'pyannote/speaker-diarization-3.1'). "
@@ -777,7 +808,7 @@ def common_form_params(
         batch_size=batch_size, word_timestamps=word_timestamps,
         vad_filter=vad_filter, vad_threshold=vad_threshold,
         min_speakers=min_speakers, max_speakers=max_speakers,
-        diarization_model=diarization_model,
+        diarization_model=diarization_model, prompt=prompt, hotwords=hotwords,
     )
 
 # ───────── Endpoints ─────────
@@ -806,6 +837,7 @@ async def transcriptions(
                 params["vad_filter"], params["vad_threshold"]),
             build_diar_kwargs(params["min_speakers"], params["max_speakers"]),
             params["diarization_model"],
+            params["prompt"], params["hotwords"],
         )
     finally:
         # Manually manage deletion so the file is guaranteed to exist for the
@@ -837,6 +869,7 @@ async def translations(
                 params["vad_filter"], params["vad_threshold"]),
             build_diar_kwargs(params["min_speakers"], params["max_speakers"]),
             params["diarization_model"],
+            params["prompt"], params["hotwords"],
         )
     finally:
         try:
