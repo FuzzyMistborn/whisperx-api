@@ -150,6 +150,8 @@ Upload audio, receive transcription (optionally aligned & diarised).
 | `align`             | `false`         | Word-level alignment via Wav2Vec2.              |
 | `diarize`           | `false`         | Speaker diarisation with `[SPK_n]` tags.        |
 | `diarization_model` | *(env/default)* | Override diarisation backend model per request. |
+| `prompt`            | —               | Guides style and spelling (max 600 characters). |
+| `hotwords`          | —               | Names or terms to favour (max 600 characters).  |
 | `response_format`   | `json`          | `json`, `text`, `srt`, `vtt`, `verbose_json`.   |
 | `batch_size`        | `16`            | Whisper batch size.                             |
 | `word_timestamps`   | `false`         | Include word timestamps (needs new FW build).   |
