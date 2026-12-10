@@ -2,9 +2,16 @@ FROM ghcr.io/jim60105/whisperx:no_model
 
 USER root
 
+# Pin opentelemetry-api to the base image's version: newer FastAPI releases would
+# upgrade it out of step with the bundled opentelemetry-sdk and break pyannote.
 RUN /venv/bin/python3 -m ensurepip && \
-    /venv/bin/python3 -m pip install --no-cache-dir fastapi uvicorn python-multipart srt webvtt-py && \
-    /venv/bin/python3 -m pip uninstall -y pip
+    /venv/bin/python3 -c "from importlib.metadata import version; print('opentelemetry-api==' + version('opentelemetry-api'))" > /tmp/constraints.txt && \
+    /venv/bin/python3 -m pip install --no-cache-dir -c /tmp/constraints.txt fastapi uvicorn python-multipart srt webvtt-py && \
+    /venv/bin/python3 -m pip uninstall -y pip && \
+    rm /tmp/constraints.txt
+
+# whisperx imports lazily, so fail the build here rather than on the first request.
+RUN /venv/bin/python3 -c "import whisperx.asr, whisperx.alignment, whisperx.diarize, fastapi"
 
 RUN python3 -m nltk.downloader -d /usr/local/share/nltk_data punkt_tab
 
