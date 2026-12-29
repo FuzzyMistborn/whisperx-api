@@ -1,4 +1,4 @@
-FROM ghcr.io/jim60105/whisperx:no_model
+FROM ghcr.io/jim60105/whisperx:no_model@sha256:9bc74e954106cba3b76f7cfa2312736390a5f4260ab3cbf7a325919b4cff7363
 
 USER root
 

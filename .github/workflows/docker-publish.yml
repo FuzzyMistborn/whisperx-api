@@ -1,10 +1,10 @@
 name: Docker
 
 on:
-  schedule:
-    - cron: '00 9 * * 5'
   push:
     branches: [ "main" ]
+    # Ignored for tag pushes, so releases always build.
+    paths: [ "Dockerfile" ]
     tags: [ 'v*.*.*' ]
   pull_request:
     branches: [ "main" ]
@@ -41,6 +41,11 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # Version tags also get :latest automatically.
+          tags: |
+            type=ref,event=tag
+            type=ref,event=pr
+            type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v7
@@ -49,6 +54,6 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: ${{ github.event_name != 'schedule' && 'type=gha' || '' }}
-          cache-to: ${{ github.event_name != 'schedule' && 'type=gha,mode=max' || '' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           pull: true
